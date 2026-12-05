@@ -1,0 +1,30 @@
+# Env and secrets
+.env
+.env.*
+!.env.example
+
+# Go
+/backend/bin/
+*.exe
+*.test
+*.out
+
+# Node
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Assignment brief (Eneba's document, not ours to publish)
+Eneba Internship Assignment.pdf
+
+# AI conversation log and exported transcripts (kept local, not pushed)
+docs/ai-conversation-log.md
+docs/transcripts/

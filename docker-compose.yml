@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: eneba
+      POSTGRES_PASSWORD: eneba
+      POSTGRES_DB: eneba
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eneba -d eneba"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Optional: run the API in a container too (`docker compose --profile api up`).
+  # Day-to-day development runs the API with `go run ./cmd/api` instead.
+  api:
+    profiles: ["api"]
+    build: ./backend
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://eneba:eneba@db:5432/eneba?sslmode=disable
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
