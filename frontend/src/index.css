@@ -1,43 +1,56 @@
 @import 'tailwindcss';
 
 /*
- * Design tokens, approximated from eneba.com: deep purple surfaces, a violet
- * brand color, a yellow call-to-action and green discount badges.
- * First pass only; to be fine-tuned against the real site in the styling day.
+ * Design tokens, following eneba.com's style language (our own name and logo,
+ * none of their assets):
+ * - the page is the bright purple; the deep purple marks out sections (header,
+ *   panels, every other homepage band); the footer is a near-black purple
+ * - square corners; cards have a thin teal border and lift with a shadow on hover
+ * - yellow is the call to action and the hover color for almost everything
+ * - Metropolis, white text, lavender-grey secondary text
  */
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Their 1.6rem/1.5 is on a 62.5% (10px) root; ours is 16px, so 1rem. */
+  --font-sans: 'Metropolis', Arial, Helvetica, sans-serif;
 
-  /* page and surfaces, darkest to lightest */
-  --color-bg: #12062e;
-  --color-surface: #1b0b45;
-  --color-surface-2: #261259;
-  --color-surface-3: #321a70;
-  --color-line: #3b2580;
+  /* page and surfaces */
+  --color-bg: #4618ac; /* page, bright bands */
+  --color-surface: #341281; /* header, panels, deep bands */
+  --color-surface-2: #2a0e6b; /* card bodies, inputs: one step deeper */
+  --color-surface-3: #5223c4; /* raised tiles and tags on deep purple */
+  --color-line: #5a35c0; /* quiet dividers */
+  --color-footer: #150733;
 
   /* brand */
-  --color-brand: #5b21d6;
-  --color-brand-hover: #6d33ea;
-  --color-brand-soft: #8f6cf0;
+  --color-brand: #4618ac;
+  --color-brand-hover: #5524c4;
+  --color-brand-soft: #63e3c2; /* teal: links, regions, card borders */
 
-  /* call to action (buy / add to cart) */
-  --color-cta: #ffd60a;
-  --color-cta-hover: #ffe34d;
-  --color-cta-ink: #1b0b45;
+  /* call to action, and the hover color */
+  --color-cta: #fad318;
+  --color-cta-hover: #ffe04f;
+  --color-cta-ink: #150733;
 
   /* text */
   --color-ink: #ffffff;
-  --color-ink-muted: #b9add9;
-  --color-ink-faint: #8677b5;
+  --color-ink-muted: #ada4c4;
+  --color-ink-faint: #ada4c4; /* dimmer greys fail contrast on the purples */
 
   /* status */
-  --color-deal: #2ad17c;
+  --color-deal: #8be04e; /* discounts */
   --color-danger: #ff5a6e;
-  --color-warning: #ffb020;
+  --color-warning: #fad318;
 
-  --radius-card: 0.5rem;
-  --shadow-card: 0 4px 16px rgb(0 0 0 / 0.35);
-  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
+  /* square corners everywhere; rounded-full (dots, counters) is untouched */
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-card: 0;
+  --shadow-card: none;
+  --shadow-pop: 0 10px 28px rgb(10 2 30 / 0.55);
 }
 
 @layer base {
@@ -45,36 +58,57 @@
     color-scheme: dark;
   }
   body {
-    @apply bg-bg font-sans text-ink antialiased;
+    @apply bg-bg font-sans leading-normal text-ink antialiased;
+    /* full-bleed bands reach past the content width; never scroll sideways */
+    overflow-x: clip;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-cta;
+  }
+  /* Tailwind v4 leaves buttons with the default arrow; everything clickable
+     gets the hand. Disabled controls keep btn's not-allowed cursor. */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='option'],
+  select:not(:disabled),
+  summary,
+  label:has(> input:not(:disabled)),
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled) {
+    cursor: pointer;
   }
 }
 
 /* Component classes. @utility (not @layer components) so they can be @apply'd
    and still be overridden by plain utilities on the element. */
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
 }
 @utility btn-cta {
-  @apply btn bg-cta text-cta-ink hover:bg-cta-hover;
+  @apply btn bg-cta text-cta-ink hover:bg-cta-hover disabled:bg-white/15 disabled:text-ink-muted disabled:opacity-100;
 }
 @utility btn-brand {
-  @apply btn bg-brand text-ink hover:bg-brand-hover;
+  @apply btn bg-brand-hover text-ink hover:bg-cta hover:text-cta-ink;
 }
+/* outlined: thin white border that turns yellow */
 @utility btn-ghost {
-  @apply btn border border-line text-ink hover:bg-surface-2;
+  @apply btn border border-white text-ink hover:border-cta hover:text-cta;
 }
 @utility card {
-  @apply rounded-card bg-surface shadow-card;
+  @apply bg-surface;
 }
 @utility input {
-  @apply w-full rounded-md border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-brand-soft focus:outline-none;
+  @apply w-full border border-white/40 bg-surface-2 px-3 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-white focus:outline-none;
 }
 @utility label {
   @apply mb-1 block text-xs font-semibold tracking-wide text-ink-muted uppercase;
 }
 @utility skeleton {
-  @apply animate-pulse rounded bg-surface-2;
+  @apply animate-pulse bg-white/10;
+}
+/* A band that spans the whole window while its content stays in the page
+   column. Use inside the layout's centered <main>. */
+@utility bleed {
+  margin-inline: calc(50% - 50vw);
+  padding-inline: calc(50vw - 50%);
 }

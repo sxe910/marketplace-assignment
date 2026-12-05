@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
 import { Link } from 'react-router'
 import { useBlockData } from '../../api/queries'
 import type { BannerBlockData, HomepageBlock, ProductRailData } from '../../api/types'
@@ -12,9 +12,9 @@ export interface BlockProps {
 }
 
 const BANNER_GRADIENTS = [
-  'linear-gradient(120deg, #5b21d6 0%, #a21caf 60%, #f43f5e 100%)',
-  'linear-gradient(120deg, #1e3a8a 0%, #5b21d6 70%, #8b5cf6 100%)',
-  'linear-gradient(120deg, #0f766e 0%, #1e40af 70%, #5b21d6 100%)',
+  'linear-gradient(120deg, #341281 0%, #6a25d9 55%, #d6336c 100%)',
+  'linear-gradient(120deg, #150733 0%, #341281 55%, #4618ac 100%)',
+  'linear-gradient(120deg, #1d6b63 0%, #341281 65%, #4618ac 100%)',
 ]
 
 export function BannerCarousel({ block }: BlockProps) {
@@ -33,7 +33,7 @@ export function BannerCarousel({ block }: BlockProps) {
   if (!count) return null
 
   return (
-    <section aria-roledescription="carousel" aria-label={block.title} className="relative overflow-hidden rounded-card">
+    <section aria-roledescription="carousel" aria-label={block.title} className="relative overflow-hidden">
       <div className="flex transition-transform duration-500" style={{ transform: `translateX(-${index * 100}%)` }}>
         {data.items.map((b, i) => (
           <Link
@@ -63,7 +63,7 @@ export function BannerCarousel({ block }: BlockProps) {
               onClick={() => setIndex(i)}
               aria-label={`Show banner ${i + 1}`}
               aria-current={i === index}
-              className={cn('h-2 rounded-full transition-all', i === index ? 'w-6 bg-cta' : 'w-2 bg-white/50')}
+              className={cn('h-1.5 transition-all', i === index ? 'w-8 bg-cta' : 'w-4 bg-white/50 hover:bg-cta')}
             />
           ))}
         </div>
@@ -84,22 +84,25 @@ export function ProductRail({ block }: BlockProps) {
   const scroll = (dir: 1 | -1) => scroller.current?.scrollBy({ left: dir * scroller.current.clientWidth * 0.8, behavior: 'smooth' })
   const seeAll = RAIL_LINKS[block.type]
 
+  // Every rail starts at its first card. Some browsers carry a horizontal
+  // offset over a reload (restored scroll state, re-snapping when the loading
+  // placeholders are swapped for products); reset it before the first paint
+  // of the real cards.
+  useLayoutEffect(() => {
+    if (data && scroller.current) scroller.current.scrollLeft = 0
+  }, [data])
+
   if (!isPending && !isError && data.items.length === 0) return null
 
   return (
     <section aria-label={block.title}>
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-xl font-extrabold md:text-2xl">{block.title}</h2>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-2xl font-bold">{block.title}</h2>
         <div className="flex items-center gap-1">
-          {seeAll && (
-            <Link to={seeAll} className="mr-2 text-sm font-semibold text-brand-soft hover:underline">
-              See all
-            </Link>
-          )}
-          <button type="button" onClick={() => scroll(-1)} className="hidden rounded-md p-1.5 hover:bg-surface-2 md:block" aria-label="Scroll left">
+          <button type="button" onClick={() => scroll(-1)} className="hidden p-1.5 transition-colors hover:text-cta md:block" aria-label="Scroll left">
             <ChevronLeft />
           </button>
-          <button type="button" onClick={() => scroll(1)} className="hidden rounded-md p-1.5 hover:bg-surface-2 md:block" aria-label="Scroll right">
+          <button type="button" onClick={() => scroll(1)} className="hidden p-1.5 transition-colors hover:text-cta md:block" aria-label="Scroll right">
             <ChevronRight />
           </button>
         </div>
@@ -107,12 +110,19 @@ export function ProductRail({ block }: BlockProps) {
       {isError ? (
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
-        <div ref={scroller} className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] md:gap-4">
+        <div ref={scroller} className="-mx-4 -my-4 flex gap-3 overflow-x-auto px-4 py-4 [scrollbar-width:none] md:gap-4">
           {(isPending ? Array.from({ length: 6 }, () => null) : data.items).map((p, i) => (
-            <div key={p?.id ?? i} className="w-40 shrink-0 snap-start sm:w-48">
+            <div key={p?.id ?? i} className="w-40 shrink-0 sm:w-48">
               {p ? <ProductCard product={p} /> : <ProductCardSkeleton />}
             </div>
           ))}
+        </div>
+      )}
+      {seeAll && (
+        <div className="mt-6 text-center">
+          <Link to={seeAll} className="btn-ghost px-8 py-2">
+            Show all
+          </Link>
         </div>
       )}
     </section>
@@ -138,15 +148,22 @@ export function BlockRenderer({
   blocks: HomepageBlock[]
   registry?: Record<string, ComponentType<BlockProps>>
 }) {
+  const known = blocks.filter((b) => {
+    if (registry[b.type]) return true
+    if (import.meta.env.DEV) console.warn(`Unknown homepage block type "${b.type}", skipped`)
+    return false
+  })
+  // Full-width bands, alternating bright and deep purple, so each block reads
+  // as its own section.
   return (
-    <div className="space-y-10">
-      {blocks.map((b) => {
+    <div>
+      {known.map((b, i) => {
         const Component = registry[b.type]
-        if (!Component) {
-          if (import.meta.env.DEV) console.warn(`Unknown homepage block type "${b.type}", skipped`)
-          return null
-        }
-        return <Component key={b.id} block={b} />
+        return (
+          <div key={b.id} className={cn('bleed py-8', i % 2 === 1 && 'bg-surface')}>
+            <Component block={b} />
+          </div>
+        )
       })}
     </div>
   )

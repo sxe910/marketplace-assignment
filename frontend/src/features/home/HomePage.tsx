@@ -19,5 +19,10 @@ export function HomePage() {
     )
   }
   if (isError) return <ErrorState error={error} onRetry={() => refetch()} />
-  return <BlockRenderer blocks={data.blocks} />
+  // -my-8 cancels the layout's padding: the bands meet the header and footer.
+  return (
+    <div className="-my-8">
+      <BlockRenderer blocks={data.blocks} />
+    </div>
+  )
 }

@@ -6,7 +6,7 @@ import type { Offer, ProductDetail } from '../../api/types'
 import { MAX_QTY_PER_ITEM, useCart } from '../../cart/cartStore'
 import { CoverArt } from '../../components/CoverArt'
 import { BoltIcon, CheckIcon, ShieldIcon, StarIcon } from '../../components/icons'
-import { DiscountBadge, Price, Tag } from '../../components/Price'
+import { Price, Tag } from '../../components/Price'
 import { EmptyState, ErrorState } from '../../components/States'
 import { cn, formatDate, PRODUCT_TYPE_LABEL } from '../../lib/format'
 
@@ -41,15 +41,15 @@ function OfferRow({ product, offer, best }: { product: ProductDetail; offer: Off
   return (
     <li
       className={cn(
-        'flex flex-wrap items-center gap-x-4 gap-y-3 rounded-card border p-4',
-        best ? 'border-cta/60 bg-surface-2' : 'border-line bg-surface',
+        'flex flex-wrap items-center gap-x-6 gap-y-3 bg-surface p-5',
+        best && 'border-l-4 border-cta',
         soldOut && 'opacity-60',
       )}
     >
       <div className="min-w-40 flex-1">
         <div className="flex items-center gap-2">
           <p className="font-semibold">{offer.seller.name}</p>
-          {best && <span className="rounded bg-cta px-1.5 py-0.5 text-[11px] font-bold text-cta-ink uppercase">Best price</span>}
+          {best && <span className="bg-cta px-1.5 py-0.5 text-[11px] font-bold text-cta-ink uppercase">Best price</span>}
         </div>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-muted">
           <StarIcon width={14} height={14} className="text-cta" />
@@ -65,15 +65,19 @@ function OfferRow({ product, offer, best }: { product: ProductDetail; offer: Off
           <span className="text-ink-muted">In stock</span>
         )}
       </div>
-      <div className="flex items-center gap-2">
-        <DiscountBadge percent={offer.discount_percent} />
-        <Price cents={offer.price_cents} originalCents={offer.original_price_cents} currency={offer.currency} size="sm" />
-      </div>
+      <Price
+        cents={offer.price_cents}
+        originalCents={offer.original_price_cents}
+        discountPercent={offer.discount_percent}
+        currency={offer.currency}
+        size="sm"
+        align="right"
+      />
       <button
         type="button"
         onClick={onAdd}
         disabled={soldOut || atLimit}
-        className={cn(best ? 'btn-cta' : 'btn-brand', 'w-full sm:w-36')}
+        className={cn(best ? 'btn-cta' : 'btn-ghost', 'w-full sm:w-36')}
       >
         {justAdded ? (
           <>
@@ -133,32 +137,32 @@ export function ProductPage() {
   return (
     <div>
       <nav className="mb-4 text-xs text-ink-faint" aria-label="Breadcrumb">
-        <Link to="/store" className="hover:text-ink">
+        <Link to="/store" className="hover:text-cta">
           Store
         </Link>{' '}
         /{' '}
-        <Link to={`/store?type=${p.type}`} className="hover:text-ink">
+        <Link to={`/store?type=${p.type}`} className="hover:text-cta">
           {PRODUCT_TYPE_LABEL[p.type] ?? p.type}
         </Link>{' '}
         / <span className="text-ink-muted">{p.name}</span>
       </nav>
 
       <div className="grid gap-8 md:grid-cols-[280px_1fr]">
-        <div className="mx-auto w-56 overflow-hidden rounded-card shadow-pop md:w-full">
+        <div className="mx-auto w-56 overflow-hidden md:w-full">
           <div className="aspect-[3/4]">
             <CoverArt name={p.name} slug={p.slug} url={p.cover_url} />
           </div>
         </div>
 
         <div className="min-w-0">
-          <h1 className="text-2xl leading-tight font-extrabold md:text-3xl">{p.name}</h1>
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <h1 className="text-2xl leading-tight font-bold md:text-3xl">{p.name}</h1>
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <Tag accent>{p.region.name}</Tag>
             <Tag>{p.platform.name}</Tag>
-            <Tag>{p.region.name}</Tag>
             <Tag>{PRODUCT_TYPE_LABEL[p.type] ?? p.type}</Tag>
             {p.genres.map((g) => (
-              <Link key={g.slug} to={`/store?genre=${g.slug}`}>
-                <Tag className="hover:text-ink">{g.name}</Tag>
+              <Link key={g.slug} to={`/store?genre=${g.slug}`} className="flex">
+                <Tag className="transition-colors hover:bg-cta hover:text-cta-ink">{g.name}</Tag>
               </Link>
             ))}
           </div>

@@ -101,7 +101,7 @@ export function SearchBox({ className }: { className?: string }) {
           go()
         }}
       >
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-faint" />
+        <SearchIcon className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink" />
         <input
           type="search"
           value={value}
@@ -118,7 +118,7 @@ export function SearchBox({ className }: { className?: string }) {
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
-          className="h-11 w-full rounded-md border border-transparent bg-white pr-3 pl-10 text-sm text-cta-ink placeholder:text-slate-500 focus:border-brand-soft focus:outline-none"
+          className="h-11 w-full border border-white bg-transparent pr-3 pl-10 text-sm font-semibold text-ink placeholder:text-ink-muted focus:bg-surface-2 focus:outline-none"
         />
       </form>
 
@@ -126,7 +126,7 @@ export function SearchBox({ className }: { className?: string }) {
         <ul
           id={listId}
           role="listbox"
-          className="absolute top-full right-0 left-0 z-50 mt-1 overflow-hidden rounded-md border border-line bg-surface shadow-pop"
+          className="absolute top-full right-0 left-0 z-50 divide-y divide-white/10 overflow-hidden bg-brand shadow-pop"
         >
           {items.length === 0 ? (
             <li className="px-4 py-3 text-sm text-ink-muted">No matches for “{value.trim()}”</li>
@@ -142,9 +142,9 @@ export function SearchBox({ className }: { className?: string }) {
                   e.preventDefault()
                   go(s)
                 }}
-                className={cn('flex cursor-pointer items-center gap-3 px-3 py-2', i === active && 'bg-surface-2')}
+                className={cn('flex cursor-pointer items-center gap-3 px-3 py-2', i === active && 'bg-brand-hover')}
               >
-                <div className="h-12 w-9 shrink-0 overflow-hidden rounded">
+                <div className="h-12 w-9 shrink-0 overflow-hidden">
                   <CoverArt name={s.name} slug={s.slug} url={s.cover_url} className="p-0 [&>span]:hidden" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -169,7 +169,7 @@ export function SearchBox({ className }: { className?: string }) {
                 e.preventDefault()
                 go()
               }}
-              className="cursor-pointer border-t border-line px-4 py-2.5 text-sm text-brand-soft hover:bg-surface-2"
+              className="cursor-pointer px-4 py-2.5 text-sm font-semibold text-brand-soft hover:text-cta"
             >
               See all results for “{value.trim()}”
             </li>

@@ -142,7 +142,7 @@ export function StorePage() {
           {isError && !data ? (
             <ErrorState error={error} onRetry={() => refetch()} />
           ) : isPending ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
               {Array.from({ length: 12 }, (_, i) => (
                 <ProductCardSkeleton key={i} />
               ))}
@@ -168,7 +168,7 @@ export function StorePage() {
             <>
               <div
                 className={cn(
-                  'grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 md:gap-4 xl:grid-cols-4',
+                  'grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5',
                   isPlaceholderData && 'opacity-60',
                 )}
                 aria-busy={isPlaceholderData}
