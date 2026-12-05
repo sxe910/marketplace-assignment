@@ -70,6 +70,7 @@ type Order struct {
 	PaidAt         pgtype.Timestamptz
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	FailureReason  pgtype.Text
 }
 
 type OrderItem struct {

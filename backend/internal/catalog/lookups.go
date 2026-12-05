@@ -26,13 +26,21 @@ type Lookups struct {
 
 type Handler struct {
 	q       *db.Queries
+	store   *Store
 	lookups *cache.TTL[struct{}, Lookups]
+	// Keyed by the filters (not sort or page): paging through results or
+	// re-sorting them doesn't recount facets.
+	stats   *cache.TTL[string, Stats]
+	suggest *cache.TTL[string, []Suggestion]
 }
 
-func NewHandler(q *db.Queries) *Handler {
+func NewHandler(q *db.Queries, store *Store) *Handler {
 	return &Handler{
 		q:       q,
+		store:   store,
 		lookups: cache.New[struct{}, Lookups](10 * time.Minute),
+		stats:   cache.NewBounded[string, Stats](30*time.Second, 2000),
+		suggest: cache.NewBounded[string, []Suggestion](60*time.Second, 2000),
 	}
 }
 

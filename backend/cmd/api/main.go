@@ -11,10 +11,15 @@ import (
 	"syscall"
 	"time"
 
+	"eneba-marketplace/backend/internal/auth"
 	"eneba-marketplace/backend/internal/catalog"
+	"eneba-marketplace/backend/internal/checkout"
 	"eneba-marketplace/backend/internal/config"
 	"eneba-marketplace/backend/internal/db"
+	"eneba-marketplace/backend/internal/homepage"
 	"eneba-marketplace/backend/internal/httpapi"
+	"eneba-marketplace/backend/internal/keys"
+	"eneba-marketplace/backend/internal/payment"
 )
 
 func main() {
@@ -51,11 +56,35 @@ func run() error {
 	}
 
 	queries := db.New(pool)
+	store := catalog.NewStore(pool)
+
+	cipher, err := keys.NewCipher(cfg.KeyEncryptionKey)
+	if err != nil {
+		return err
+	}
+	tokens := auth.NewTokens(cfg.JWTSecret)
+	// At most 4 argon2id hashes at once: 4 × 32 MiB fits a 512 MB instance.
+	authSvc, err := auth.NewService(queries, auth.NewHasher(auth.DefaultParams, 4), tokens)
+	if err != nil {
+		return err
+	}
+
+	gateway := payment.NewSimulatedGateway(cfg.WebhookSecret, cfg.WebhookURL, cfg.PaymentDelay, log)
+	defer gateway.Close()
+	checkoutSvc := checkout.NewService(pool, cipher, gateway, log)
+
+	if cfg.ReaperInterval > 0 {
+		go checkoutSvc.RunReaper(ctx, cfg.ReaperInterval)
+	}
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Logger:      log,
 		CORSOrigins: cfg.CORSOrigins,
-		Catalog:     catalog.NewHandler(queries),
+		Tokens:      tokens,
+		Auth:        auth.NewHandler(authSvc),
+		Catalog:     catalog.NewHandler(queries, store),
+		Checkout:    checkout.NewHandler(checkoutSvc, cfg.WebhookSecret),
+		Homepage:    homepage.NewHandler(queries, homepage.DefaultRegistry(queries, store), log),
 	})
 
 	srv := &http.Server{

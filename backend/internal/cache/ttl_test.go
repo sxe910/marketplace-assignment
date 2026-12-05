@@ -36,3 +36,16 @@ func TestGetOrLoadDoesNotCacheErrors(t *testing.T) {
 		t.Fatal("error result was cached")
 	}
 }
+
+func TestBoundedCacheNeverExceedsMax(t *testing.T) {
+	c := NewBounded[int, int](time.Minute, 3)
+	for i := range 10 {
+		c.Set(i, i)
+		if n := len(c.items); n > 3 {
+			t.Fatalf("after %d sets the cache holds %d entries, max 3", i+1, n)
+		}
+	}
+	if v, ok := c.Get(9); !ok || v != 9 {
+		t.Fatal("the newest entry must survive eviction")
+	}
+}

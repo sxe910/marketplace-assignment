@@ -28,10 +28,10 @@ Every part still meets the spec. Items lower in the list get less depth.
 | Area | Choice | Why |
 |---|---|---|
 | Backend | **Go 1.23**, chi v5 router, REST, a hand-written `openapi.yaml` | chi is small and standard and has good middleware (CORS, request ID, rate limiting via `httprate`) |
-| Database access | **pgx/v5 + sqlc** for typed queries; **squirrel** only for the dynamic catalog query | No ORM: the SQL is explicit and easy to explain |
+| Database access | **pgx/v5 + sqlc** for typed queries; the dynamic catalog query is assembled by hand in `internal/catalog/list.go`, always with positional parameters | No ORM: the SQL is explicit and easy to explain. (Squirrel was planned, but the facet query is one CTE with per-filter flags, which plain SQL expresses more clearly) |
 | Migrations | **goose**, embedded and run at startup; `cmd/seed` loads the demo data | One binary and one deploy step |
 | Database | **PostgreSQL + `pg_trgm`** | Row locking for key reservation, plus trigram fuzzy search |
-| Auth | bcrypt password hashes plus **JWT** (HS256, 24 h) in the `Authorization: Bearer` header | Stateless. Works across the Vercel→Render domains without cookie or CSRF problems |
+| Auth | **argon2id** password hashes (32 MiB, t=2, p=1; at most 4 at once) plus **JWT** (HS256, 24 h) in the `Authorization: Bearer` header | argon2id is OWASP's first choice and memory-hard; the concurrency cap keeps it within Render's 512 MB. JWTs are stateless and work across the Vercel→Render domains without cookie or CSRF problems |
 | Frontend | React + TS + Vite, React Router, TanStack Query, Zustand (cart), Tailwind with Eneba tokens; API types generated from OpenAPI with `openapi-typescript` | The frontend's types match the Go API |
 | Hosting | **Vercel** (frontend), **Render Docker** (API, distroless image), **Neon** (Postgres) | All free tiers |
 
@@ -123,6 +123,9 @@ Each `internal/*` package keeps the same three layers: handler (HTTP) → servic
   - price range and pagination meta
 - `GET /api/search/suggest?q=`: the top 8 matches, with the matched part highlighted
 - `GET /api/products/{slug}`: product details plus all offers sorted by price, with seller rating and stock. The cheapest offer is marked "best price".
+- `POST /api/cart/quote`: prices the browser's cart with current prices and stock, returning line totals, the total and a status per line. The cart and checkout pages display it.
+- **All price maths is done by the backend** (discount percentages, line totals, totals). The frontend only formats and displays numbers the API gives it.
+- The exact request and response shapes the frontend expects are listed in `frontend/README.md` and `frontend/src/api/types.ts`.
 
 **Frontend**
 - Header search box is available everywhere: debounced, arrow keys and Enter to choose a suggestion.
@@ -145,7 +148,8 @@ Each `internal/*` package keeps the same three layers: handler (HTTP) → servic
 
 ## Auth
 - `POST /api/auth/register` and `POST /api/auth/login` (rate limited with `httprate`), `GET /api/me`.
-- Passwords need at least 8 characters, and emails must be unique.
+- Passwords need at least 8 characters, and emails must be unique (case-insensitive).
+- Passwords are hashed with argon2id and stored as PHC strings, so the parameters can be raised later without breaking old hashes. A login for an unknown email still runs one hash, so response time doesn't reveal which emails exist.
 - Frontend:
   - `AuthProvider` stores the token and the API client attaches it.
   - A `401` response signs the user out.

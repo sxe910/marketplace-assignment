@@ -3,8 +3,12 @@ package db
 import (
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// ErrNoRows is returned by :one queries that find nothing.
+var ErrNoRows = pgx.ErrNoRows
 
 // SQLSTATE codes the services react to.
 const (
@@ -25,5 +29,6 @@ func IsUniqueViolation(err error, constraint string) bool {
 
 // Constraint names referenced from Go code.
 const (
-	ConstraintUsersEmail = "users_email_key"
+	ConstraintUsersEmail        = "users_email_key"
+	ConstraintOrdersIdempotency = "orders_user_id_idempotency_key_key"
 )

@@ -40,6 +40,11 @@ type Config struct {
 	// How often the background job releases expired reservations.
 	// 0 disables it (production on Neon: lets the compute scale to zero).
 	ReaperInterval time.Duration
+
+	// Where the simulated payment gateway delivers its webhook events (the
+	// API's own endpoint), and how long it "processes" a payment first.
+	WebhookURL   string
+	PaymentDelay time.Duration
 }
 
 func (c Config) IsProduction() bool { return c.Env == EnvProduction }
@@ -66,6 +71,13 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("REAPER_INTERVAL: %w", err))
 	}
 	c.ReaperInterval = ri
+
+	c.WebhookURL = getenv("WEBHOOK_URL", "http://localhost:"+c.Port+"/api/payments/webhook")
+	pd, err := time.ParseDuration(getenv("PAYMENT_DELAY", "1500ms"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("PAYMENT_DELAY: %w", err))
+	}
+	c.PaymentDelay = pd
 
 	c.JWTSecret = []byte(c.secret("JWT_SECRET", devJWTSecret, &errs))
 	if len(c.JWTSecret) < 32 {
