@@ -19,5 +19,9 @@ sql:
               type: NullUUID
           - db_type: citext
             go_type: string
-          - db_type: pg_catalog.timestamptz
+          - db_type: timestamptz
             go_type: time.Time
+          # Only seller ratings use numeric (money is integer cents), so a
+          # float64 is exact enough and serializes cleanly to JSON.
+          - db_type: pg_catalog.numeric
+            go_type: float64

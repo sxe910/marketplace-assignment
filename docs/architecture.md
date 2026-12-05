@@ -112,7 +112,7 @@ Each `internal/*` package keeps the same three layers: handler (HTTP) → servic
 - Normalize the text: lowercase, strip accents and punctuation, collapse whitespace.
 - A product matches if any of these hold:
   - `name_normalized ILIKE '%'||q||'%'` (partial names)
-  - `word_similarity(q, name_normalized) > 0.3` (typos)
+  - `q <% name_normalized` (typos). This is the operator form of `word_similarity(q, name_normalized) >= threshold`; only the operator can use the trigram index. The migration sets `pg_trgm.word_similarity_threshold = 0.3` for the database, because the default 0.6 is too strict ("witcer" would match nothing).
   - prefix match on any word
 - Score = 3·prefix + 2·word_similarity + similarity + small popularity boost.
 

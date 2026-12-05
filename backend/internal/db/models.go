@@ -5,6 +5,8 @@
 package db
 
 import (
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -43,7 +45,7 @@ type LicenseKey struct {
 	OrderItemID   pgtype.Int8
 	ReservedUntil pgtype.Timestamptz
 	RevealedAt    pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	CreatedAt     time.Time
 }
 
 type Offer struct {
@@ -53,7 +55,7 @@ type Offer struct {
 	PriceCents         int32
 	OriginalPriceCents pgtype.Int4
 	Currency           string
-	CreatedAt          pgtype.Timestamptz
+	CreatedAt          time.Time
 }
 
 type Order struct {
@@ -64,10 +66,10 @@ type Order struct {
 	Currency       string
 	IdempotencyKey string
 	PaymentRef     pgtype.Text
-	ExpiresAt      pgtype.Timestamptz
+	ExpiresAt      time.Time
 	PaidAt         pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type OrderItem struct {
@@ -84,7 +86,7 @@ type PaymentEvent struct {
 	OrderID         uuid.NullUUID
 	Type            string
 	Payload         []byte
-	ReceivedAt      pgtype.Timestamptz
+	ReceivedAt      time.Time
 }
 
 type Platform struct {
@@ -105,7 +107,7 @@ type Product struct {
 	CoverUrl       pgtype.Text
 	ReleaseDate    pgtype.Date
 	Popularity     int32
-	CreatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
 }
 
 type ProductGenre struct {
@@ -122,7 +124,7 @@ type Region struct {
 type Seller struct {
 	ID         int32
 	Name       string
-	Rating     pgtype.Numeric
+	Rating     float64
 	SalesCount int32
 }
 
@@ -130,5 +132,5 @@ type User struct {
 	ID           int64
 	Email        string
 	PasswordHash string
-	CreatedAt    pgtype.Timestamptz
+	CreatedAt    time.Time
 }

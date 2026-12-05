@@ -7,8 +7,7 @@ package db
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"time"
 )
 
 const createUser = `-- name: CreateUser :one
@@ -25,7 +24,7 @@ type CreateUserParams struct {
 type CreateUserRow struct {
 	ID        int64
 	Email     string
-	CreatedAt pgtype.Timestamptz
+	CreatedAt time.Time
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
@@ -58,7 +57,7 @@ SELECT id, email, created_at FROM users WHERE id = $1
 type GetUserByIDRow struct {
 	ID        int64
 	Email     string
-	CreatedAt pgtype.Timestamptz
+	CreatedAt time.Time
 }
 
 func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error) {
