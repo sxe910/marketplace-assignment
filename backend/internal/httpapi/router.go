@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/go-chi/httprate"
 
 	"eneba-marketplace/backend/internal/auth"
 	"eneba-marketplace/backend/internal/catalog"
@@ -21,18 +20,20 @@ import (
 type Deps struct {
 	Logger      *slog.Logger
 	CORSOrigins []string
-	Tokens      *auth.Tokens
-	Auth        *auth.Handler
-	Catalog     *catalog.Handler
-	Checkout    *checkout.Handler
-	Homepage    *homepage.Handler
+	// Reverse proxies in front of the API (see config.TrustedProxyHops).
+	TrustedProxyHops int
+	Tokens           *auth.Tokens
+	Auth             *auth.Handler
+	Catalog          *catalog.Handler
+	Checkout         *checkout.Handler
+	Homepage         *homepage.Handler
 }
 
 func NewRouter(d Deps) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(clientIP(d.TrustedProxyHops))
 	r.Use(requestLogger(d.Logger))
 	r.Use(recoverer(d.Logger))
 	r.Use(cors.Handler(cors.Options{
@@ -51,36 +52,46 @@ func NewRouter(d Deps) http.Handler {
 	})
 
 	r.Route("/api", func(r chi.Router) {
-		// Catalog and search (public)
-		r.Get("/lookups", d.Catalog.Lookups)
-		r.Get("/products", d.Catalog.ListProducts)
-		r.Get("/products/{slug}", d.Catalog.GetProduct)
-		r.Get("/search/suggest", d.Catalog.Suggest)
-		r.Post("/cart/quote", d.Catalog.Quote)
-
-		// Homepage (public)
-		r.Get("/homepage", d.Homepage.Layout)
-		r.Get("/blocks/{id}", d.Homepage.Block)
-
-		// Auth: rate limited per IP against password guessing. Each attempt
-		// also costs 32 MiB of argon2id work, which the hasher caps separately.
-		r.Group(func(r chi.Router) {
-			r.Use(httprate.LimitByIP(10, time.Minute))
-			r.Post("/auth/register", d.Auth.Register)
-			r.Post("/auth/login", d.Auth.Login)
-		})
-
-		// Payment provider callback: authenticated by its HMAC signature.
+		// Payment provider callback: authenticated by its HMAC signature, and
+		// outside the per-IP limits (every event comes from the provider's IPs).
 		r.Post("/payments/webhook", d.Checkout.Webhook)
 
-		// Signed-in users
 		r.Group(func(r chi.Router) {
-			r.Use(auth.Require(d.Tokens))
-			r.Get("/me", d.Auth.Me)
-			r.Post("/orders", d.Checkout.CreateOrder)
-			r.Get("/orders", d.Checkout.ListOrders)
-			r.Get("/orders/{id}", d.Checkout.GetOrder)
-			r.Post("/orders/{id}/pay", d.Checkout.Pay)
+			// A ceiling for everything a browser calls, so one client can't
+			// flood the API (and wake Neon) however it spreads its requests.
+			r.Use(limitByIP(300, time.Minute))
+
+			// Catalog and search (public)
+			r.Get("/lookups", d.Catalog.Lookups)
+			r.Get("/products", d.Catalog.ListProducts)
+			r.Get("/products/{slug}", d.Catalog.GetProduct)
+			r.Get("/search/suggest", d.Catalog.Suggest)
+			r.Post("/cart/quote", d.Catalog.Quote)
+
+			// Homepage (public)
+			r.Get("/homepage", d.Homepage.Layout)
+			r.Get("/blocks/{id}", d.Homepage.Block)
+
+			// Auth. Each attempt costs 32 MiB of argon2id work (capped by the
+			// hasher's semaphore). Login: 10/min per IP here, plus a per-email
+			// limit in the handler against guesses spread over many IPs.
+			// Register: a tight per-IP limit, since every account can hold key
+			// reservations and the endpoint tells whether an email is taken.
+			r.With(limitByIP(10, time.Minute)).Post("/auth/login", d.Auth.Login)
+			r.With(limitByIP(5, time.Hour)).Post("/auth/register", d.Auth.Register)
+
+			// Signed-in users
+			r.Group(func(r chi.Router) {
+				r.Use(auth.Require(d.Tokens))
+				r.Get("/me", d.Auth.Me)
+				r.Get("/orders", d.Checkout.ListOrders)
+				r.Get("/orders/{id}", d.Checkout.GetOrder)
+				// Per account: placing orders reserves stock for everyone
+				// else, and each payment attempt hits the card provider (card
+				// testing).
+				r.With(limitByUser(10, time.Minute)).Post("/orders", d.Checkout.CreateOrder)
+				r.With(limitByUser(10, 10*time.Minute)).Post("/orders/{id}/pay", d.Checkout.Pay)
+			})
 		})
 	})
 

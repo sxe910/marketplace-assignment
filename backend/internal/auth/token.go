@@ -10,6 +10,7 @@ import (
 
 const (
 	issuer   = "eneba-marketplace"
+	audience = "eneba-marketplace-api"
 	TokenTTL = 24 * time.Hour
 )
 
@@ -30,6 +31,7 @@ func (t *Tokens) Issue(userID int64) (string, error) {
 	claims := jwt.RegisteredClaims{
 		Issuer:    issuer,
 		Subject:   strconv.FormatInt(userID, 10),
+		Audience:  jwt.ClaimStrings{audience},
 		IssuedAt:  jwt.NewNumericDate(now),
 		ExpiresAt: jwt.NewNumericDate(now.Add(TokenTTL)),
 	}
@@ -38,14 +40,24 @@ func (t *Tokens) Issue(userID int64) (string, error) {
 
 var ErrInvalidToken = errors.New("invalid token")
 
-// Parse verifies the signature, algorithm, issuer and expiry and returns the user id.
+// maxTokenLen bounds the work spent on a garbage Authorization header; real
+// tokens are about 250 bytes.
+const maxTokenLen = 2048
+
+// Parse verifies the signature, algorithm, issuer, audience, expiry and
+// issue time, and returns the user id.
 func (t *Tokens) Parse(token string) (int64, error) {
+	if len(token) > maxTokenLen {
+		return 0, ErrInvalidToken
+	}
 	var claims jwt.RegisteredClaims
 	_, err := jwt.ParseWithClaims(token, &claims,
 		func(*jwt.Token) (any, error) { return t.secret, nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), // no "alg: none" or key confusion
 		jwt.WithIssuer(issuer),
+		jwt.WithAudience(audience),
 		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(), // a token "issued" in the future is forged or from a broken clock
 		jwt.WithTimeFunc(t.now),
 	)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,6 +81,42 @@ func TestSimulatedGatewayDeliversSignedEvent(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no webhook delivered")
+	}
+}
+
+func TestSimulatedGatewayIsIdempotent(t *testing.T) {
+	g := NewSimulatedGateway(nil, "http://unused", time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer g.Close()
+	req := Request{IdempotencyKey: "order:1", OrderID: uuid.New(), AmountCents: 100, Currency: "EUR",
+		CardNumber: CardSuccess, Expiry: "12/99", CVC: "123"}
+
+	refs := make(chan string, 20)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p, err := g.CreatePayment(context.Background(), req)
+			if err != nil {
+				t.Error(err)
+			}
+			refs <- p.Ref
+		}()
+	}
+	wg.Wait()
+	close(refs)
+	seen := map[string]bool{}
+	for r := range refs {
+		seen[r] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("one key made %d payments, want 1", len(seen))
+	}
+
+	req.IdempotencyKey = "order:2"
+	p2, _ := g.CreatePayment(context.Background(), req)
+	if seen[p2.Ref] {
+		t.Fatal("a different key returned the same payment")
 	}
 }
 

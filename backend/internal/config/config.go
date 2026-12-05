@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,10 +21,13 @@ const (
 
 	DefaultDatabaseURL = "postgres://eneba:eneba@localhost:5432/eneba?sslmode=disable"
 
-	// Dev-only secrets. Never used when APP_ENV=production.
+	// Dev-only secrets. Never used when APP_ENV=production: Load refuses them
+	// there even if someone copies them into the environment.
 	devJWTSecret     = "dev-jwt-secret-change-me-dev-jwt-secret"
-	devWebhookSecret = "dev-webhook-secret"
+	devWebhookSecret = "dev-webhook-secret-change-me-dev-webhook"
 	devKeyEncKey     = "ZGV2LWtleS1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcyE=" // "dev-key-encryption-key-32-bytes!"
+
+	minSecretLen = 32
 )
 
 type Config struct {
@@ -36,6 +40,12 @@ type Config struct {
 	KeyEncryptionKey []byte // 32 bytes, AES-256-GCM
 
 	CORSOrigins []string
+
+	// Number of reverse proxies in front of the API that append to
+	// X-Forwarded-For. 0: the TCP peer is the client (local development).
+	// The client IP is the entry this many hops from the right; anything to
+	// its left was written by the client and is never trusted.
+	TrustedProxyHops int
 
 	// How often the background job releases expired reservations.
 	// 0 disables it (production on Neon: lets the compute scale to zero).
@@ -79,11 +89,27 @@ func Load() (Config, error) {
 	}
 	c.PaymentDelay = pd
 
+	defaultHops := "0"
+	if c.IsProduction() {
+		defaultHops = "1" // Render: one load balancer appends the client IP
+	}
+	hops, err := strconv.Atoi(getenv("TRUSTED_PROXY_HOPS", defaultHops))
+	if err != nil || hops < 0 || hops > 5 {
+		errs = append(errs, errors.New("TRUSTED_PROXY_HOPS must be a number from 0 to 5"))
+	}
+	c.TrustedProxyHops = hops
+
 	c.JWTSecret = []byte(c.secret("JWT_SECRET", devJWTSecret, &errs))
-	if len(c.JWTSecret) < 32 {
-		errs = append(errs, errors.New("JWT_SECRET must be at least 32 bytes"))
+	if len(c.JWTSecret) < minSecretLen {
+		errs = append(errs, fmt.Errorf("JWT_SECRET must be at least %d bytes", minSecretLen))
 	}
 	c.WebhookSecret = []byte(c.secret("WEBHOOK_SECRET", devWebhookSecret, &errs))
+	if len(c.WebhookSecret) < minSecretLen {
+		errs = append(errs, fmt.Errorf("WEBHOOK_SECRET must be at least %d bytes", minSecretLen))
+	}
+	if string(c.JWTSecret) == string(c.WebhookSecret) {
+		errs = append(errs, errors.New("JWT_SECRET and WEBHOOK_SECRET must be different"))
+	}
 
 	key, err := base64.StdEncoding.DecodeString(c.secret("KEY_ENCRYPTION_KEY", devKeyEncKey, &errs))
 	if err != nil || len(key) != 32 {
@@ -94,16 +120,25 @@ func Load() (Config, error) {
 	return c, errors.Join(errs...)
 }
 
-// secret returns the env var, falling back to a dev default outside production.
+// secret returns the env var, falling back to a dev default outside
+// production. In production the dev default itself is refused, so a copied
+// .env.example or dev config can't ship the public, in-repo secrets.
 func (c Config) secret(name, devDefault string, errs *[]error) string {
-	if v := os.Getenv(name); v != "" {
+	v := os.Getenv(name)
+	if !c.IsProduction() {
+		if v == "" {
+			return devDefault
+		}
 		return v
 	}
-	if c.IsProduction() {
+	switch v {
+	case "":
 		*errs = append(*errs, fmt.Errorf("%s is required in production", name))
+	case devDefault:
+		*errs = append(*errs, fmt.Errorf("%s is the public development value; generate a real one", name))
 		return ""
 	}
-	return devDefault
+	return v
 }
 
 func getenv(name, def string) string {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,9 +26,12 @@ import (
 // so a rolled-back transaction won't do). Every fixture uses a unique suffix
 // and is deleted afterwards. Local/CI Postgres only: dbtest refuses Neon.
 
+// fakeGateway honours idempotency keys like a real provider; n counts the
+// charges it actually made.
 type fakeGateway struct {
 	mu   sync.Mutex
 	reqs []payment.Request
+	byKy map[string]payment.Payment
 	n    int
 }
 
@@ -37,9 +41,17 @@ func (g *fakeGateway) CreatePayment(_ context.Context, req payment.Request) (pay
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.n++
 	g.reqs = append(g.reqs, req)
-	return payment.Payment{Ref: fmt.Sprintf("pay_test_%d_%s", g.n, uuid.NewString()[:8]), Status: "processing"}, nil
+	if p, ok := g.byKy[req.IdempotencyKey]; ok && req.IdempotencyKey != "" {
+		return p, nil
+	}
+	g.n++
+	p := payment.Payment{Ref: fmt.Sprintf("pay_test_%d_%s", g.n, uuid.NewString()[:8]), Status: "processing"}
+	if g.byKy == nil {
+		g.byKy = map[string]payment.Payment{}
+	}
+	g.byKy[req.IdempotencyKey] = p
+	return p, nil
 }
 
 type fixture struct {
@@ -420,6 +432,225 @@ func TestWebhookIgnoresMismatchedPayments(t *testing.T) {
 	got, _ := f.svc.GetOrder(context.Background(), u, o.ID)
 	if got.Status != "pending" {
 		t.Fatalf("status %q, want still pending", got.Status)
+	}
+}
+
+// Many parallel pay requests for one order (double clicks, retries, several
+// tabs) must produce exactly one charge, and all report the same payment.
+func TestConcurrentPayChargesOnce(t *testing.T) {
+	f := newFixture(t, 1)
+	u := f.user()
+	o := f.order(u, 1)
+
+	const n = 10
+	refs := make([]string, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			res, err := f.svc.Pay(context.Background(), u, o.ID, PayRequest{CardNumber: payment.CardSuccess, Expiry: "12/99", CVC: "123"})
+			if err != nil {
+				t.Errorf("pay %d: %v", i, err)
+				return
+			}
+			refs[i] = res.PaymentRef
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if f.gateway.n != 1 {
+		t.Fatalf("gateway charged %d times, want 1", f.gateway.n)
+	}
+	for i, r := range refs {
+		if r != refs[0] {
+			t.Fatalf("pay %d got ref %q, others %q", i, r, refs[0])
+		}
+	}
+	for _, req := range f.gateway.reqs {
+		if req.IdempotencyKey != "order:"+o.ID.String() {
+			t.Fatalf("gateway request without the order's idempotency key: %q", req.IdempotencyKey)
+		}
+		if req.AmountCents != o.TotalCents {
+			t.Fatalf("charged %d, order total %d", req.AmountCents, o.TotalCents)
+		}
+	}
+}
+
+// One account can't reserve stock without limit by opening orders it never
+// pays, even with parallel requests.
+func TestPendingOrdersAreCappedPerUser(t *testing.T) {
+	f := newFixture(t, 10)
+	u := f.user()
+
+	var ok, capped atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := f.svc.CreateOrder(context.Background(), u, uuid.NewString(), []ItemRequest{{OfferID: f.offerID, Quantity: 1}})
+			var he *httpx.Error
+			switch {
+			case err == nil:
+				ok.Add(1)
+			case errors.As(err, &he) && he.Code == "too_many_pending_orders":
+				capped.Add(1)
+			default:
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if ok.Load() != MaxPendingOrders || capped.Load() != 8-MaxPendingOrders {
+		t.Fatalf("%d placed, %d capped; want %d and %d", ok.Load(), capped.Load(), MaxPendingOrders, 8-MaxPendingOrders)
+	}
+	if s := f.keyStatus(); s["reserved"] != MaxPendingOrders {
+		t.Fatalf("keys %v, want %d reserved", s, MaxPendingOrders)
+	}
+	// Another user isn't affected.
+	f.order(f.user(), 1)
+}
+
+// A replay of an order's idempotency key is the same order, not a new one,
+// even when the user is at the pending-order cap.
+func TestIdempotentReplayAtPendingCap(t *testing.T) {
+	f := newFixture(t, 5)
+	u := f.user()
+	for range MaxPendingOrders - 1 {
+		f.order(u, 1)
+	}
+	key := uuid.NewString()
+	items := []ItemRequest{{OfferID: f.offerID, Quantity: 1}}
+	var ids [2]uuid.UUID
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			o, _, err := f.svc.CreateOrder(context.Background(), u, key, items)
+			if err != nil {
+				t.Errorf("request %d: %v", i, err)
+			}
+			ids[i] = o.ID
+		}()
+	}
+	wg.Wait()
+	if ids[0] != ids[1] {
+		t.Fatalf("same key gave orders %s and %s", ids[0], ids[1])
+	}
+}
+
+func TestPaymentExtendsHoldAndRefusesNearExpiry(t *testing.T) {
+	f := newFixture(t, 2)
+	u := f.user()
+	ctx := context.Background()
+
+	// Too close to the deadline: no charge is attempted.
+	late := f.order(u, 1)
+	if _, err := f.pool.Exec(ctx, `UPDATE orders SET expires_at = now() + interval '5 seconds' WHERE id = $1`, late.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Pay(ctx, u, late.ID, PayRequest{CardNumber: payment.CardSuccess}); httpStatus(err) != http.StatusConflict {
+		t.Fatalf("pay near expiry: %v, want 409", err)
+	}
+	if f.gateway.n != 0 {
+		t.Fatal("charged an order about to expire")
+	}
+
+	// A submitted payment keeps the keys reserved while it processes.
+	o := f.order(u, 1)
+	if _, err := f.pool.Exec(ctx, `UPDATE orders SET expires_at = now() + interval '1 minute' WHERE id = $1`, o.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.pay(u, o)
+	var secs float64
+	if err := f.pool.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - now())::float8 FROM orders WHERE id = $1`, o.ID).Scan(&secs); err != nil {
+		t.Fatal(err)
+	}
+	left := time.Duration(secs * float64(time.Second))
+	if left < PaymentHold-time.Minute {
+		t.Fatalf("hold after payment %v, want about %v", left, PaymentHold)
+	}
+}
+
+// Every route that takes an order id answers another user's order exactly
+// like a missing one, and never charges, reveals or changes it.
+func TestOrdersAreOwnerOnly(t *testing.T) {
+	f := newFixture(t, 2)
+	owner, other := f.user(), f.user()
+	o := f.order(owner, 1)
+	ref := f.pay(owner, o)
+	f.apply(f.event(o, ref, payment.EventSucceeded, ""))
+	ctx := context.Background()
+
+	_, errOther := f.svc.GetOrder(ctx, other, o.ID)
+	_, errMissing := f.svc.GetOrder(ctx, other, uuid.New())
+	if httpStatus(errOther) != http.StatusNotFound || errOther.Error() != errMissing.Error() {
+		t.Fatalf("other's order: %v; missing order: %v; want identical 404s", errOther, errMissing)
+	}
+	if _, err := f.svc.Pay(ctx, other, o.ID, PayRequest{CardNumber: payment.CardSuccess}); httpStatus(err) != http.StatusNotFound {
+		t.Fatalf("pay other's order: %v, want 404", err)
+	}
+	list, err := f.svc.ListOrders(ctx, other)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("other's order list: %v %v, want empty", list, err)
+	}
+	// The other user's idempotency keys are their own: reusing the owner's
+	// key must not return the owner's order.
+	var ownerKey string
+	if err := f.pool.QueryRow(ctx, `SELECT idempotency_key FROM orders WHERE id = $1`, o.ID).Scan(&ownerKey); err != nil {
+		t.Fatal(err)
+	}
+	mine, _, err := f.svc.CreateOrder(ctx, other, ownerKey, []ItemRequest{{OfferID: f.offerID, Quantity: 1}})
+	if err != nil || mine.ID == o.ID {
+		t.Fatalf("reused key: order %s err %v, must be a new order", mine.ID, err)
+	}
+	var revealed int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM license_keys WHERE order_id = $1 AND revealed_at IS NOT NULL`, o.ID).Scan(&revealed); err != nil {
+		t.Fatal(err)
+	}
+	if revealed != 0 {
+		t.Fatal("another user's request marked the owner's keys revealed")
+	}
+}
+
+// The client never sets a price: totals come from the database however the
+// request is shaped (repeats merged, then capped).
+func TestPriceAndQuantityIntegrity(t *testing.T) {
+	f := newFixture(t, 10)
+	u := f.user()
+	ctx := context.Background()
+
+	o, _, err := f.svc.CreateOrder(ctx, u, uuid.NewString(), []ItemRequest{
+		{OfferID: f.offerID, Quantity: 2}, {OfferID: f.offerID, Quantity: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Items) != 1 || o.Items[0].Quantity != 5 || o.TotalCents != 5*1999 || o.Items[0].UnitPriceCents != 1999 {
+		t.Fatalf("order %+v: want one line of 5 at 1999", o)
+	}
+	// Splitting a quantity over repeated lines doesn't get past the cap.
+	_, _, err = f.svc.CreateOrder(ctx, u, uuid.NewString(), []ItemRequest{
+		{OfferID: f.offerID, Quantity: 6}, {OfferID: f.offerID, Quantity: 6},
+	})
+	if httpStatus(err) != http.StatusUnprocessableEntity {
+		t.Fatalf("split over-cap quantity: %v, want 422", err)
+	}
+	// A price change after ordering doesn't change what this order costs.
+	if _, err := f.pool.Exec(ctx, `UPDATE offers SET price_cents = 1 WHERE id = $1`, f.offerID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.GetOrder(ctx, u, o.ID)
+	if err != nil || got.TotalCents != 5*1999 {
+		t.Fatalf("total after price change: %d %v", got.TotalCents, err)
 	}
 }
 

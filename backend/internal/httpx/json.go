@@ -35,6 +35,14 @@ func NewError(status int, code, message string) *Error {
 func BadRequest(msg string) *Error { return NewError(http.StatusBadRequest, "bad_request", msg) }
 func NotFound(msg string) *Error   { return NewError(http.StatusNotFound, "not_found", msg) }
 
+// ErrRateLimited is the 429 every rate limiter answers with. The limiter
+// sets Retry-After.
+var ErrRateLimited = NewError(http.StatusTooManyRequests, "rate_limited", "too many requests, try again later")
+
+// RateLimited writes ErrRateLimited; use it as httprate's limit handler so
+// a 429 has the same JSON shape as every other error.
+func RateLimited(w http.ResponseWriter, r *http.Request) { WriteError(w, r, ErrRateLimited) }
+
 func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

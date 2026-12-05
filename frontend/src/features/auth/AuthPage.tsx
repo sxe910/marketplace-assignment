@@ -45,11 +45,13 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     )
   }
 
+  // Deliberately vague: never say whether the email or the password was the
+  // wrong part, or that an account exists (see the backend's auth errors).
   const serverError = mutation.error
     ? mutation.error instanceof ApiError && mutation.error.status === 401
-      ? 'Wrong email or password.'
-      : mutation.error instanceof ApiError && mutation.error.status === 409
-        ? 'An account with this email already exists.'
+      ? 'Invalid email or password.'
+      : mutation.error instanceof ApiError && mutation.error.status === 429
+        ? 'Too many attempts. Wait a few minutes and try again.'
         : errorMessage(mutation.error)
     : null
 

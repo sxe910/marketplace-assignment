@@ -147,9 +147,23 @@ Each `internal/*` package keeps the same three layers: handler (HTTP) → servic
 - **Frontend:** `BlockRenderer` maps each type to a component (`BannerCarousel`, `ProductRail`). Each block fetches its own data and has its own skeleton and error state. Unknown types are skipped.
 
 ## Auth
-- `POST /api/auth/register` and `POST /api/auth/login` (rate limited with `httprate`), `GET /api/me`.
+- `POST /api/auth/register` and `POST /api/auth/login`, `GET /api/me`.
 - Passwords need at least 8 characters, and emails must be unique (case-insensitive).
-- Passwords are hashed with argon2id and stored as PHC strings, so the parameters can be raised later without breaking old hashes. A login for an unknown email still runs one hash, so response time doesn't reveal which emails exist.
+- Passwords are hashed with argon2id (random 16-byte salt per hash) and stored as PHC strings, so the parameters can be raised later without breaking old hashes.
+- Enumeration: every failed login is the same `401 invalid email or password`, and a login for an unknown email still runs one hash, so neither the message nor the response time reveals which emails exist. Registration can't hide it completely without email verification (a taken email can't be registered); its message doesn't confirm it, and it has the strictest rate limit.
+- JWT (HS256): algorithm pinned, issuer, audience, expiry (24 h) and a non-future `iat` all required. No server-side revocation: a stolen token works until it expires.
+- Rate limits (`httprate`, in memory, per instance). The client IP comes from `X-Forwarded-For` counted from the right (`TRUSTED_PROXY_HOPS`), never from client-supplied headers.
+
+  | Route | Limit | Key |
+  |---|---|---|
+  | all browser routes | 300 / min | IP |
+  | login | 10 / min | IP |
+  | login | 5 / 15 min | email (existing or not) |
+  | register | 5 / hour | IP |
+  | place order | 10 / min | account |
+  | pay | 10 / 10 min | account |
+
+  An account can hold at most 3 unpaid orders, so it can't reserve all the stock.
 - Frontend:
   - `AuthProvider` stores the token and the API client attaches it.
   - A `401` response signs the user out.

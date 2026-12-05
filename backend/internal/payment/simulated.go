@@ -49,7 +49,19 @@ type SimulatedGateway struct {
 	ctx    context.Context // cancelled on shutdown
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	mu   sync.Mutex
+	seen map[string]seenPayment // idempotency key → payment
 }
+
+type seenPayment struct {
+	p  Payment
+	at time.Time
+}
+
+// idempotencyTTL is how long a key is remembered; far longer than any order's
+// reservation, after which a repeat can't happen.
+const idempotencyTTL = 24 * time.Hour
 
 func NewSimulatedGateway(secret []byte, webhookURL string, delay time.Duration, log *slog.Logger) *SimulatedGateway {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -57,6 +69,7 @@ func NewSimulatedGateway(secret []byte, webhookURL string, delay time.Duration, 
 		secret: secret, webhookURL: webhookURL, delay: delay, log: log, now: time.Now,
 		client: &http.Client{Timeout: 10 * time.Second},
 		ctx:    ctx, cancel: cancel,
+		seen: map[string]seenPayment{},
 	}
 }
 
@@ -82,6 +95,22 @@ func (g *SimulatedGateway) CreatePayment(_ context.Context, req Request) (Paymen
 		return Payment{}, fmt.Errorf("%w: CVC", ErrInvalidCard)
 	}
 
+	// The lock is held through creation, so two requests with one key can't
+	// both miss the map and both charge.
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	for k, s := range g.seen {
+		if now.Sub(s.at) > idempotencyTTL {
+			delete(g.seen, k)
+		}
+	}
+	if req.IdempotencyKey != "" {
+		if s, ok := g.seen[req.IdempotencyKey]; ok {
+			return s.p, nil
+		}
+	}
+
 	ref := "pay_" + uuid.NewString()
 	typ, reason := outcome(req.CardNumber)
 	ev := Event{
@@ -94,7 +123,11 @@ func (g *SimulatedGateway) CreatePayment(_ context.Context, req Request) (Paymen
 	}
 	g.wg.Add(1)
 	go g.deliver(ev)
-	return Payment{Ref: ref, Status: "processing"}, nil
+	p := Payment{Ref: ref, Status: "processing"}
+	if req.IdempotencyKey != "" {
+		g.seen[req.IdempotencyKey] = seenPayment{p: p, at: now}
+	}
+	return p, nil
 }
 
 // deliver waits, then POSTs the event, retrying failed deliveries. The same

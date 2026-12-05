@@ -92,8 +92,23 @@ ORDER BY o.created_at DESC
 LIMIT 50;
 
 -- name: SetPaymentRef :execrows
-UPDATE orders SET payment_ref = @payment_ref
+-- Records the payment and extends the hold, so the keys stay reserved while
+-- the provider processes it and the result can't arrive after expiry. Set
+-- once per order (payment_ref IS NULL), so it can't be used to hold keys
+-- indefinitely.
+UPDATE orders
+SET payment_ref = @payment_ref,
+    expires_at  = GREATEST(expires_at, now() + make_interval(secs => @hold_secs::int))
 WHERE id = @id AND status = 'pending' AND payment_ref IS NULL AND expires_at > now();
+
+-- name: LockUser :exec
+-- Serializes one user's order placements, so the pending-order cap can't be
+-- raced past by parallel requests.
+SELECT id FROM users WHERE id = $1 FOR UPDATE;
+
+-- name: CountPendingOrders :one
+SELECT count(*)::int FROM orders
+WHERE user_id = $1 AND status = 'pending' AND expires_at > now();
 
 -- name: MarkOrderPaid :execrows
 UPDATE orders SET status = 'paid', paid_at = now()

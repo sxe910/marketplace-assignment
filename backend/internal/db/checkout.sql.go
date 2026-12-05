@@ -13,6 +13,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPendingOrders = `-- name: CountPendingOrders :one
+SELECT count(*)::int FROM orders
+WHERE user_id = $1 AND status = 'pending' AND expires_at > now()
+`
+
+func (q *Queries) CountPendingOrders(ctx context.Context, userID int64) (int32, error) {
+	row := q.db.QueryRow(ctx, countPendingOrders, userID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createOrder = `-- name: CreateOrder :one
 INSERT INTO orders (user_id, total_cents, currency, idempotency_key, expires_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -368,6 +380,17 @@ func (q *Queries) LockAvailableKeys(ctx context.Context, arg LockAvailableKeysPa
 	return items, nil
 }
 
+const lockUser = `-- name: LockUser :exec
+SELECT id FROM users WHERE id = $1 FOR UPDATE
+`
+
+// Serializes one user's order placements, so the pending-order cap can't be
+// raced past by parallel requests.
+func (q *Queries) LockUser(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, lockUser, id)
+	return err
+}
+
 const markKeysRevealed = `-- name: MarkKeysRevealed :exec
 UPDATE license_keys SET revealed_at = now()
 WHERE order_id = $1 AND status = 'sold' AND revealed_at IS NULL
@@ -521,17 +544,24 @@ func (q *Queries) SellOrderKeys(ctx context.Context, orderID uuid.NullUUID) (int
 }
 
 const setPaymentRef = `-- name: SetPaymentRef :execrows
-UPDATE orders SET payment_ref = $1
-WHERE id = $2 AND status = 'pending' AND payment_ref IS NULL AND expires_at > now()
+UPDATE orders
+SET payment_ref = $1,
+    expires_at  = GREATEST(expires_at, now() + make_interval(secs => $2::int))
+WHERE id = $3 AND status = 'pending' AND payment_ref IS NULL AND expires_at > now()
 `
 
 type SetPaymentRefParams struct {
 	PaymentRef pgtype.Text
+	HoldSecs   int32
 	ID         uuid.UUID
 }
 
+// Records the payment and extends the hold, so the keys stay reserved while
+// the provider processes it and the result can't arrive after expiry. Set
+// once per order (payment_ref IS NULL), so it can't be used to hold keys
+// indefinitely.
 func (q *Queries) SetPaymentRef(ctx context.Context, arg SetPaymentRefParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setPaymentRef, arg.PaymentRef, arg.ID)
+	result, err := q.db.Exec(ctx, setPaymentRef, arg.PaymentRef, arg.HoldSecs, arg.ID)
 	if err != nil {
 		return 0, err
 	}

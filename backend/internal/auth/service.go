@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"time"
+
+	"github.com/go-chi/httprate"
 
 	"eneba-marketplace/backend/internal/db"
 	"eneba-marketplace/backend/internal/httpx"
@@ -47,8 +50,15 @@ func NewService(q *db.Queries, hasher *Hasher, tokens *Tokens) (*Service, error)
 }
 
 var (
-	errInvalidCredentials = httpx.NewError(http.StatusUnauthorized, "invalid_credentials", "wrong email or password")
-	errEmailTaken         = httpx.NewError(http.StatusConflict, "email_taken", "an account with this email already exists")
+	// One error for every failed login: unknown email, wrong password, or a
+	// password no account could have. It never says which part was wrong.
+	errInvalidCredentials = httpx.NewError(http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
+	// Registration can't fully hide whether an email exists without email
+	// verification (the account either gets created or it doesn't). This
+	// message doesn't confirm it outright, the hash runs first so timing is
+	// the same, and the endpoint has its own strict per-IP limit.
+	errRegistrationFailed = httpx.NewError(http.StatusConflict, "registration_failed",
+		"we couldn't create an account with these details; if you already have one, sign in instead")
 )
 
 func normalizeEmail(raw string) (string, error) {
@@ -88,7 +98,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (Session
 	}
 	u, err := s.q.CreateUser(ctx, db.CreateUserParams{Email: email, PasswordHash: hash})
 	if db.IsUniqueViolation(err, db.ConstraintUsersEmail) {
-		return Session{}, errEmailTaken
+		return Session{}, errRegistrationFailed
 	}
 	if err != nil {
 		return Session{}, err
@@ -97,7 +107,13 @@ func (s *Service) Register(ctx context.Context, email, password string) (Session
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Session, error) {
-	u, err := s.q.GetUserByEmail(ctx, strings.TrimSpace(email))
+	email = strings.TrimSpace(email)
+	// No account can have such inputs (Register refuses them), so the answer
+	// is the same "invalid" without spending a hash on a megabyte of input.
+	if email == "" || len(email) > maxEmailLen || password == "" || len(password) > MaxPasswordLen {
+		return Session{}, errInvalidCredentials
+	}
+	u, err := s.q.GetUserByEmail(ctx, email)
 	if errors.Is(err, db.ErrNoRows) {
 		_, _ = s.hasher.Verify(ctx, password, s.dummyHash)
 		return Session{}, errInvalidCredentials
@@ -143,9 +159,28 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
-type Handler struct{ svc *Service }
+// Login attempts allowed per email address, whatever IP they come from. The
+// per-IP limit stops one machine; this stops a botnet spreading guesses for
+// one account over many IPs. It applies to every email, existing or not, so a
+// 429 reveals nothing about which accounts exist. It slows an attacker down
+// rather than locking the account, so the owner is never locked out for long.
+const (
+	LoginsPerEmail      = 5
+	LoginsPerEmailEvery = 15 * time.Minute
+)
 
-func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+type Handler struct {
+	svc      *Service
+	perEmail *httprate.RateLimiter
+}
+
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc, perEmail: httprate.NewRateLimiter(LoginsPerEmail, LoginsPerEmailEvery)}
+}
+
+// emailKey matches the database's citext comparison, so "A@x.com" and
+// "a@x.com" share one bucket.
+func emailKey(email string) string { return "login:" + strings.ToLower(strings.TrimSpace(email)) }
 
 // POST /api/auth/register
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +194,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store") // holds a token
 	httpx.WriteJSON(w, http.StatusCreated, s)
 }
 
@@ -169,11 +205,16 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	if h.perEmail.OnLimit(w, r, emailKey(c.Email)) {
+		httpx.RateLimited(w, r)
+		return
+	}
 	s, err := h.svc.Login(r.Context(), c.Email, c.Password)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store") // holds a token
 	httpx.WriteJSON(w, http.StatusOK, s)
 }
 

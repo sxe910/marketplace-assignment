@@ -28,6 +28,7 @@ func requestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 				"status", ww.Status(),
 				"bytes", ww.BytesWritten(),
 				"duration_ms", time.Since(start).Milliseconds(),
+				"ip", middleware.GetClientIP(r.Context()),
 				"request_id", middleware.GetReqID(r.Context()),
 			)
 		})

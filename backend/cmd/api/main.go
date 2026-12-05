@@ -78,13 +78,14 @@ func run() error {
 	}
 
 	router := httpapi.NewRouter(httpapi.Deps{
-		Logger:      log,
-		CORSOrigins: cfg.CORSOrigins,
-		Tokens:      tokens,
-		Auth:        auth.NewHandler(authSvc),
-		Catalog:     catalog.NewHandler(queries, store),
-		Checkout:    checkout.NewHandler(checkoutSvc, cfg.WebhookSecret),
-		Homepage:    homepage.NewHandler(queries, homepage.DefaultRegistry(queries, store), log),
+		Logger:           log,
+		CORSOrigins:      cfg.CORSOrigins,
+		TrustedProxyHops: cfg.TrustedProxyHops,
+		Tokens:           tokens,
+		Auth:             auth.NewHandler(authSvc),
+		Catalog:          catalog.NewHandler(queries, store),
+		Checkout:         checkout.NewHandler(checkoutSvc, cfg.WebhookSecret),
+		Homepage:         homepage.NewHandler(queries, homepage.DefaultRegistry(queries, store), log),
 	})
 
 	srv := &http.Server{

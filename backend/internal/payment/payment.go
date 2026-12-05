@@ -18,12 +18,16 @@ import (
 )
 
 type Request struct {
-	OrderID     uuid.UUID
-	AmountCents int32
-	Currency    string
-	CardNumber  string
-	Expiry      string // MM/YY
-	CVC         string
+	// The provider returns the same payment for the same key instead of
+	// charging again (Stripe's Idempotency-Key). Checkout passes the order
+	// id, so racing pay requests for one order make one charge.
+	IdempotencyKey string
+	OrderID        uuid.UUID
+	AmountCents    int32
+	Currency       string
+	CardNumber     string
+	Expiry         string // MM/YY
+	CVC            string
 }
 
 type Payment struct {

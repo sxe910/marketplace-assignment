@@ -24,10 +24,19 @@ import (
 
 const (
 	ReservationHold = 15 * time.Minute
-	maxItems        = 20
-	maxQuantity     = 10
-	minIdemKeyLen   = 8
-	maxIdemKeyLen   = 128
+	// Once a payment is submitted the hold is extended to at least this, so
+	// the result arrives while the keys are still reserved.
+	PaymentHold = 10 * time.Minute
+	// A payment isn't started this close to expiry: the order could expire
+	// between the charge and recording it, taking money for nothing.
+	payMargin = 30 * time.Second
+	// Unpaid orders one account may hold at once. Each reserves stock other
+	// buyers can't get, so without a cap one account could hoard it all.
+	MaxPendingOrders = 3
+	maxItems         = 20
+	maxQuantity      = 10
+	minIdemKeyLen    = 8
+	maxIdemKeyLen    = 128
 )
 
 type Service struct {
@@ -120,6 +129,15 @@ func insufficientStock(items []StockShortfall) error {
 func notPayable(status string) error {
 	return httpx.NewError(http.StatusConflict, "order_not_payable", "this order is "+status+" and can't be paid")
 }
+
+var errAboutToExpire = httpx.NewError(http.StatusConflict, "order_not_payable",
+	"this order's reservation is about to run out; place the order again")
+
+// errIdempotentReplay is internal: reserve found the key already used.
+var errIdempotentReplay = errors.New("idempotency key already used")
+
+var errTooManyPending = httpx.NewError(http.StatusConflict, "too_many_pending_orders",
+	fmt.Sprintf("you have %d unpaid orders; pay for or wait out one before placing another", MaxPendingOrders))
 
 // ---------------------------------------------------------------------------
 // Expiry
@@ -214,7 +232,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID int64, idemKey string,
 	}
 
 	orderID, err := s.reserve(ctx, userID, idemKey, items)
-	if db.IsUniqueViolation(err, db.ConstraintOrdersIdempotency) {
+	if errors.Is(err, errIdempotentReplay) || db.IsUniqueViolation(err, db.ConstraintOrdersIdempotency) {
 		// A concurrent request with the same key won the race: return its order.
 		id, err := s.q.GetOrderIDByIdempotencyKey(ctx, db.GetOrderIDByIdempotencyKeyParams{UserID: userID, IdempotencyKey: idemKey})
 		if err != nil {
@@ -240,6 +258,26 @@ func (s *Service) reserve(ctx context.Context, userID int64, idemKey string, ite
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	q := s.q.WithTx(tx)
+
+	// Holds this user's row until commit: their parallel checkouts queue up
+	// here, so each one counts the others' orders.
+	if err := q.LockUser(ctx, userID); err != nil {
+		return uuid.Nil, err
+	}
+	// A parallel request with the same key may have committed while we
+	// waited for the lock: that's a replay, not a new order to count.
+	if _, err := q.GetOrderIDByIdempotencyKey(ctx, db.GetOrderIDByIdempotencyKeyParams{UserID: userID, IdempotencyKey: idemKey}); err == nil {
+		return uuid.Nil, errIdempotentReplay
+	} else if !errors.Is(err, db.ErrNoRows) {
+		return uuid.Nil, err
+	}
+	pending, err := q.CountPendingOrders(ctx, userID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if pending >= MaxPendingOrders {
+		return uuid.Nil, errTooManyPending
+	}
 
 	ids := make([]int64, len(items))
 	for i, it := range items {
@@ -353,9 +391,15 @@ func (s *Service) Pay(ctx context.Context, userID int64, orderID uuid.UUID, card
 		// Already submitted (double click, retry): report the same payment.
 		return PayResponse{PaymentRef: o.PaymentRef.String, Status: "processing"}, nil
 	}
+	if time.Until(o.ExpiresAt) < payMargin {
+		return PayResponse{}, errAboutToExpire
+	}
 
+	// Keyed by order: parallel pay requests that all got past the checks
+	// above get one payment from the provider, not one charge each.
 	p, err := s.gateway.CreatePayment(ctx, payment.Request{
-		OrderID: o.ID, AmountCents: o.TotalCents, Currency: o.Currency,
+		IdempotencyKey: "order:" + o.ID.String(),
+		OrderID:        o.ID, AmountCents: o.TotalCents, Currency: o.Currency,
 		CardNumber: card.CardNumber, Expiry: card.Expiry, CVC: card.CVC,
 	})
 	if errors.Is(err, payment.ErrInvalidCard) {
@@ -365,14 +409,17 @@ func (s *Service) Pay(ctx context.Context, userID int64, orderID uuid.UUID, card
 		return PayResponse{}, httpx.NewError(http.StatusBadGateway, "payment_provider_error", "the payment provider is unavailable, try again")
 	}
 
-	n, err := s.q.SetPaymentRef(ctx, db.SetPaymentRefParams{ID: o.ID, PaymentRef: pgtype.Text{String: p.Ref, Valid: true}})
+	n, err := s.q.SetPaymentRef(ctx, db.SetPaymentRefParams{
+		ID: o.ID, PaymentRef: pgtype.Text{String: p.Ref, Valid: true}, HoldSecs: int32(PaymentHold / time.Second),
+	})
 	if err != nil {
 		return PayResponse{}, err
 	}
 	if n == 0 {
-		// Lost a race: a parallel request set its payment first, or the order
-		// expired meanwhile. This payment's webhook will be ignored because
-		// its ref doesn't match the order.
+		// A parallel request recorded the payment first (the same one, by
+		// the idempotency key), or the order changed meanwhile. In the latter
+		// case the payment's success webhook won't match the order and is
+		// logged for a refund.
 		cur, err := s.q.GetOrderForUser(ctx, db.GetOrderForUserParams{ID: orderID, UserID: userID})
 		if err != nil {
 			return PayResponse{}, err
@@ -431,6 +478,11 @@ func (s *Service) applyEvent(ctx context.Context, q *db.Queries, ev payment.Even
 		return "", err
 	}
 	if !o.PaymentRef.Valid || o.PaymentRef.String != ev.Data.PaymentRef {
+		if ev.Type == payment.EventSucceeded {
+			// Money was taken for a payment no order recorded.
+			log.Error("successful payment doesn't match the order's payment; refund needed")
+			return "ignored", nil
+		}
 		log.Warn("payment event doesn't match the order's payment, ignored")
 		return "ignored", nil
 	}
