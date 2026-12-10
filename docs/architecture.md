@@ -26,8 +26,10 @@ This document started as the plan and is now kept in step with the code. Where t
 | `openapi.yaml` + generated frontend types | **Not done.** `frontend/src/api/types.ts` is written by hand to match the Go handlers |
 | Playwright end-to-end purchase test (stretch) | Not done |
 | `StripeGateway` (stretch) | Not done |
-| Root `README.md`, `docs/ai-conversation-log.md`, `docs/decisions.md` | **Not done** (the log and README are assignment deliverables) |
-| Deploy (Neon, Render, Vercel) | Not done |
+| Root `README.md` | Done (setup, live URLs, scope) |
+| `docs/ai-conversation-log.md` | Kept locally, not in git; to be checked against every `/export` transcript before submitting |
+| `docs/decisions.md` | Not done; decisions are recorded in this document |
+| Deploy (Neon, Render, Vercel) | **Done 2026-12-10.** Frontend https://marketplace-assignment-dun.vercel.app, API https://eneba-api-4va5.onrender.com. Steps and checks: [`deploy.md`](deploy.md) |
 
 Known weak points are listed in [Known limitations](#known-limitations).
 
@@ -48,7 +50,7 @@ Every part still meets the spec. Items lower in the list get less depth.
 | Database | **PostgreSQL + `pg_trgm`** | Row locking for key reservation, plus trigram fuzzy search |
 | Auth | **argon2id** password hashes (32 MiB, t=2, p=1; at most 4 at once) plus **JWT** (HS256, 24 h) in the `Authorization: Bearer` header | argon2id is OWASP's first choice and memory-hard; the concurrency cap keeps it within Render's 512 MB. JWTs are stateless and work across the Vercel→Render domains without cookie or CSRF problems |
 | Frontend | React 19 + TS + Vite, React Router, TanStack Query, Zustand (cart and auth, both persisted to localStorage), Tailwind v4 with Eneba tokens, oxlint. API types are hand-written in `src/api/types.ts` for now; the plan is to generate them from `openapi.yaml` with `openapi-typescript` | Until the types are generated, nothing checks automatically that the frontend's types match the Go API |
-| Hosting | **Vercel** (frontend), **Render Docker** (API, distroless image), **Neon** (Postgres) | All free tiers |
+| Hosting | **Vercel** (frontend), **Render Docker** (API, distroless image, Frankfurt, `render.yaml` Blueprint), **Neon** (Postgres 18, AWS Frankfurt) | All free tiers, all in the same region. Render sits behind Cloudflare plus its own load balancer and an internal proxy, so `TRUSTED_PROXY_HOPS` is 3 there |
 
 ## Repository layout
 ```
@@ -277,7 +279,7 @@ These are accepted for the demo, but they are where reliability or scaling break
   - Leave an order unpaid for 15 minutes: it expires.
   - Disable a `homepage_blocks` row: that block disappears with no frontend change.
   - Store filters update the URL and their counts.
-- Run the same walkthrough on the deployed URLs, **once**, by hand. No automated or load tests against Neon. Afterwards, check that the Neon compute goes to sleep (status "Idle" in the console) once traffic stops.
+- Run the same walkthrough on the deployed URLs, **once**, by hand. No automated or load tests against Neon. *(At deploy time, 2026-12-10, two short scripted API runs were made against production instead: one purchase, then a 26-check pass covering CORS, catalog, auth, a declined and a successful payment. The test account and orders were then deleted and the keys released; see "Resetting test data" in `deploy.md`.)* Afterwards, check that the Neon compute goes to sleep (status "Idle" in the console) once traffic stops.
 
 ## Housekeeping
 - After plan approval:
