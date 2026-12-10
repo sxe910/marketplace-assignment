@@ -1,0 +1,28 @@
+# Render Blueprint for the Go API (see docs/deploy.md).
+# Secrets marked sync: false are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: eneba-api
+    runtime: docker
+    plan: free
+    region: frankfurt # keep next to the Neon database (AWS eu-central-1)
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /healthz # does not touch the database, so Neon can sleep
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL # Neon POOLED connection string (host contains -pooler)
+        sync: false
+      - key: CORS_ORIGINS # the Vercel URL, e.g. https://eneba-xyz.vercel.app
+        sync: false
+      - key: KEY_ENCRYPTION_KEY # must be the SAME value the seed used
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
