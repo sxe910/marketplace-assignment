@@ -1,7 +1,7 @@
 // Command seed loads the demo catalog: lookup tables, ~170 products, sellers,
 // offers and encrypted license keys, plus homepage banners and blocks.
 //
-//	go run ./cmd/seed            # seed an empty database (no-op if already seeded)
+//	go run ./cmd/seed            # seed an empty database; if already seeded, only sync cover URLs
 //	go run ./cmd/seed --reset    # wipe ALL data (orders and users too) and reseed
 //
 // It refuses to run against Neon unless --allow-remote is given, so the
@@ -80,7 +80,19 @@ func run(reset, allowRemote bool) error {
 			return err
 		}
 		if n > 0 {
-			log.Info("already seeded, nothing to do (use --reset to reseed)", "products", n)
+			// Keep existing data (users, orders) and only bring cover URLs up to date.
+			g := newGenerator(cipher)
+			if err := g.build(); err != nil {
+				return err
+			}
+			updated, err := g.syncCovers(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return err
+			}
+			log.Info("already seeded; cover URLs synced (use --reset to reseed)", "products", n, "covers_updated", updated)
 			return nil
 		}
 	}
@@ -227,9 +239,14 @@ func (g *generator) addProduct(id int64, t title, l listing, kind string) error 
 	desc := fmt.Sprintf("%s\n\nThis is a digital key for %s, region: %s. Check the region and platform before you buy. "+
 		"The key is shown on your order page right after payment.", t.blurb, platformName, regionLabel[l.region])
 
+	var cover any // NULL: the frontend draws a generated cover
+	if url, ok := coverURLs[t.name]; ok && (kind == "game" || kind == "dlc") {
+		cover = url
+	}
+
 	g.products = append(g.products, []any{
 		id, slug, name, search.Normalize(name), desc, kind,
-		g.platformID[l.platform], g.regionID[l.region], nil, released, g.r.IntN(1000),
+		g.platformID[l.platform], g.regionID[l.region], cover, released, g.r.IntN(1000),
 	})
 	for _, ge := range t.genres {
 		g.productGenres = append(g.productGenres, []any{id, g.genreID[ge]})
@@ -348,6 +365,29 @@ func (g *generator) write(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	return nil
+}
+
+// syncCovers sets cover_url on an already-seeded database, matching products by
+// slug (the generator is deterministic, so it rebuilds the same slugs). It is a
+// single UPDATE, cheap enough to run against Neon, and touches only rows whose
+// cover actually changed.
+func (g *generator) syncCovers(ctx context.Context, tx pgx.Tx) (int64, error) {
+	slugs := make([]string, len(g.products))
+	covers := make([]*string, len(g.products))
+	for i, p := range g.products {
+		slugs[i] = p[1].(string)
+		if url, ok := p[8].(string); ok {
+			covers[i] = &url
+		}
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE products p SET cover_url = c.cover_url
+		FROM unnest($1::text[], $2::text[]) AS c(slug, cover_url)
+		WHERE p.slug = c.slug AND p.cover_url IS DISTINCT FROM c.cover_url`, slugs, covers)
+	if err != nil {
+		return 0, fmt.Errorf("sync covers: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func copyRows(ctx context.Context, tx pgx.Tx, table string, cols []string, rows [][]any) error {

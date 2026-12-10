@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { cn } from '../lib/format'
 
 // Gradient pairs for generated covers when a product has no cover_url.
@@ -26,12 +27,24 @@ interface Props {
 }
 
 /**
- * Product cover. The seed data has no images (covers are never stored in
- * Postgres), so most products get a deterministic gradient with their title.
+ * Product cover. Games and DLC link to their cover art by URL (images are
+ * never stored in Postgres). Gift cards, subscriptions, titles without a
+ * cover and images that fail to load get a deterministic gradient with the
+ * title instead.
  */
 export function CoverArt({ name, slug, url, className }: Props) {
-  if (url) {
-    return <img src={url} alt="" loading="lazy" className={cn('h-full w-full object-cover', className)} />
+  // Remember which URL failed, so a new URL gets a fresh try.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (url && url !== failedUrl) {
+    return (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        onError={() => setFailedUrl(url)}
+        className={cn('h-full w-full object-cover', className)}
+      />
+    )
   }
   const [from, to] = PALETTES[hash(slug) % PALETTES.length]
   // strip the "Steam Key GLOBAL"-style suffix for the art

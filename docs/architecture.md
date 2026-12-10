@@ -93,7 +93,7 @@ README.md                  setup, scope justification, live URLs (not written ye
 - `payment_events`: provider_event_id (unique), order_id, type, payload, received_at. Recording each event makes repeated webhook calls safe.
 - `banners`, `homepage_blocks` (position, type, title, config JSONB, enabled)
 
-**Seed data:** about 150 products, 6 sellers, 2–5 offers per product, keys for each offer. A few offers get only 1–2 keys so the out-of-stock case can be shown. Covers use placeholder or generated art.
+**Seed data:** about 150 products, 6 sellers, 2–5 offers per product, keys for each offer. A few offers get only 1–2 keys so the out-of-stock case can be shown. Games and DLC link to their cover art on Steam's public image CDN, or the Microsoft Store's for the two titles not on Steam (`coverURLs` in `cmd/seed/data.go`; each URL was checked to load). Gift cards and subscriptions have no cover, and the frontend draws a generated one, which it also does when an image fails to load. Running the seed on an already-seeded database only syncs the cover URLs (one `UPDATE`), so existing users and orders are kept. **Changed from plan:** covers were going to be placeholder art.
 
 ## 1. Checkout & keys (deepest)
 **Order states:** `pending` → `paid` | `failed` | `expired`. Every change is guarded in SQL (`UPDATE … WHERE status='pending'`), so a duplicate request can't move an order twice.
@@ -223,7 +223,7 @@ Neon's free plan caps **compute hours** (compute that stays awake uses up the mo
 - Select only the columns a response needs (no `SELECT *`).
 - Paginate (`per_page` at most 48).
 - Product descriptions are returned only by the details endpoint, not by listings.
-- Cover images are **not** stored in Postgres. They are static files or URLs served from Vercel's CDN.
+- Cover images are **not** stored in Postgres, and not in the repo either. Products store only a URL, and the browser loads the image from Steam's or the Microsoft Store's CDN. The art belongs to its publishers; we link to it rather than host it. When the CSP is added, `img-src` must allow `shared.fastly.steamstatic.com` and `store-images.s-microsoft.com`.
 - Small in-memory caches in the Go API: homepage layout and block data (60 s), listing stats (counts, facets, price range) for each filter combination (30 s), search suggestions (60 s), lookup tables (10 min). The caches keyed by user input hold at most 2,000 entries. Repeat page views then don't reach Neon at all.
 - Frontend: autocomplete waits 250 ms after typing and needs at least 2 characters. TanStack Query keeps results for 30–60 s. Browser cache headers are set on catalog responses.
 

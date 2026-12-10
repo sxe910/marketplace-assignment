@@ -7,7 +7,7 @@ REST API for the marketplace. Design: [`../docs/architecture.md`](../docs/archit
 ```sh
 docker compose up -d db          # from the repo root: Postgres 17 on :5432 (+ eneba_test database)
 cd backend
-go run ./cmd/seed                # migrate + load demo data (no-op if already seeded)
+go run ./cmd/seed                # migrate + load demo data (if already seeded: only sync cover URLs)
 go run ./cmd/api                 # http://localhost:8080
 ```
 
