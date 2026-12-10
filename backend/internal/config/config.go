@@ -91,7 +91,7 @@ func Load() (Config, error) {
 
 	defaultHops := "0"
 	if c.IsProduction() {
-		defaultHops = "1" // Render: one load balancer appends the client IP
+		defaultHops = "3" // Render: Cloudflare, Render's load balancer, an internal proxy
 	}
 	hops, err := strconv.Atoi(getenv("TRUSTED_PROXY_HOPS", defaultHops))
 	if err != nil || hops < 0 || hops > 5 {

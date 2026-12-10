@@ -24,8 +24,8 @@ func TestProductionAcceptsRealSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.TrustedProxyHops != 1 {
-		t.Errorf("production TrustedProxyHops = %d, want 1 by default", c.TrustedProxyHops)
+	if c.TrustedProxyHops != 3 {
+		t.Errorf("production TrustedProxyHops = %d, want 3 by default", c.TrustedProxyHops)
 	}
 }
 

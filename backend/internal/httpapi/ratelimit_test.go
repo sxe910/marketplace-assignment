@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 func limited(hops, n int) http.Handler {
@@ -48,6 +50,32 @@ func TestSpoofedForwardedForDoesNotBypassLimit(t *testing.T) {
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("hops=%d: statuses %v, want %v", hops, got, want)
 		}
+	}
+}
+
+// The chain Render delivered in production (2026-12-10): a client-written
+// entry, then the client IP Cloudflare recorded, the Cloudflare edge Render's
+// load balancer recorded, and Render's internal proxy. With hops=3 the client
+// IP is picked, and changing the edge or internal hop (they vary per
+// request) does not mint new buckets.
+func TestRenderChainPicksClientIP(t *testing.T) {
+	var ip string
+	h := clientIP(3)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		ip = middleware.GetClientIP(r.Context())
+	}))
+	send(h, "10.25.115.217:1", "203.0.113.7,192.0.2.44, 104.23.124.48, 10.25.115.217")
+	if ip != "192.0.2.44" {
+		t.Fatalf("client IP = %q, want 192.0.2.44", ip)
+	}
+
+	l := limited(3, 2)
+	var got []int
+	for i := range 4 {
+		xff := fmt.Sprintf("10.0.0.%d, 192.0.2.44, 104.23.124.%d, 10.25.115.%d", i, i, i)
+		got = append(got, send(l, "10.25.115.1:1", xff).Code)
+	}
+	if want := []int{204, 204, 429, 429}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("statuses %v, want %v", got, want)
 	}
 }
 

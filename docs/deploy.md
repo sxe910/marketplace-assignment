@@ -33,5 +33,5 @@ The free instance sleeps after ~15 minutes idle; the first request after that ta
 ## 4. Connect them
 1. In Render, set `CORS_ORIGINS` to the Vercel production URL (`https://<project>.vercel.app`); Render redeploys.
 2. Open the site, register, buy something, check that a key is shown.
-3. In the Render logs, check that a request's `ip` field shows your own public IP (see `TRUSTED_PROXY_HOPS` in `backend/.env.example`).
+3. In the Render logs, check that a request's `ip` field shows your own public IP. The `xff` field shows the whole chain; `TRUSTED_PROXY_HOPS` is your IP's position counted from the right (3 on Render as of 2026-12; see `backend/.env.example`).
 4. Check Neon's usage page (see "Neon free-tier budget" in `architecture.md`).

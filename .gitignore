@@ -31,3 +31,6 @@ docs/transcripts/
 
 # Reference screenshots of eneba.com (their material, kept local)
 docs/reference/
+.neon
+
+.vercel

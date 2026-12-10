@@ -18,6 +18,8 @@ services:
         value: production
       - key: DATABASE_URL # Neon POOLED connection string (host contains -pooler)
         sync: false
+      - key: TRUSTED_PROXY_HOPS # Cloudflare + load balancer + internal proxy; verify via the xff log field
+        value: "3"
       - key: CORS_ORIGINS # the Vercel URL, e.g. https://eneba-xyz.vercel.app
         sync: false
       - key: KEY_ENCRYPTION_KEY # must be the SAME value the seed used
