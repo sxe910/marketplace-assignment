@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -29,10 +30,23 @@ func requestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 				"bytes", ww.BytesWritten(),
 				"duration_ms", time.Since(start).Milliseconds(),
 				"ip", middleware.GetClientIP(r.Context()),
+				"xff", forwardedFor(r),
 				"request_id", middleware.GetReqID(r.Context()),
 			)
 		})
 	}
+}
+
+// forwardedFor returns the raw X-Forwarded-For chain, so the logs show which
+// entry "ip" came from and TRUSTED_PROXY_HOPS can be checked against the
+// host's real proxy chain. Capped: the client controls its left end.
+func forwardedFor(r *http.Request) string {
+	const maxLen = 256
+	xff := strings.Join(r.Header.Values("X-Forwarded-For"), ", ")
+	if len(xff) > maxLen {
+		xff = xff[:maxLen] + "…"
+	}
+	return xff
 }
 
 // recoverer turns a panic into a JSON 500 and logs the stack.
